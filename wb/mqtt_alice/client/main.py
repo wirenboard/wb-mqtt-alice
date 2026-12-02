@@ -525,7 +525,23 @@ async def connect_controller(server_address: str) -> bool:
     # Connect with infinite attempts (0 = infinite)
     # NOTE: Connect to local Nginx proxy which forwards to actual server
     #       "controller_sn" is passed via SSL certificate when Nginx proxies
-    return await ctx.sio_manager.connect(connection_attempts=0)
+    if not await ctx.sio_manager.connect(connection_attempts=0):
+        return False
+
+    # Yandex re-reads the device list on a discovery notification.
+    # The list changes only at a client restart, thus reconnects do not send the notification.
+    discovery = {
+        "ts": int(time.time()),
+        "payload": {
+            # user_id will be added by the proxy
+        },
+    }
+    try:
+        await ctx.sio_manager.emit("device_discovery", discovery)
+        logger.info("Device discovery notification sent to Yandex")
+    except Exception as e:
+        logger.warning("Failed to send device discovery notification: %r", e)
+    return True
 
 
 def _log_and_stop(sig: signal.Signals) -> None:
