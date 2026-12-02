@@ -316,6 +316,9 @@ def convert_temp_percent_to_kelvin(percent: float, min_k: int, max_k: int) -> in
     """
     Convert WirenBoard temperature percentage (0-100) to Yandex Kelvin format
 
+    Do not round the result to 100K. Yandex stops the realistic sunrise
+    if the report after the first step is more than 20K below the command.
+
     Args:
         percent: Temperature value in percentage (0-100)
         min_k: Minimum temperature in Kelvin (typically 2700K)

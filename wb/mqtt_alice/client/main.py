@@ -528,7 +528,7 @@ async def connect_controller(server_address: str) -> bool:
     if not await ctx.sio_manager.connect(connection_attempts=0):
         return False
 
-    # Yandex reads the device list only after the discovery notification.
+    # Yandex re-reads the device list on a discovery notification.
     # The list changes only at a client restart, thus reconnects do not send the notification.
     discovery = {
         "ts": int(time.time()),
