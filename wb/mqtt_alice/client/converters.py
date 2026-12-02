@@ -327,7 +327,7 @@ def convert_temp_percent_to_kelvin(percent: float, min_k: int, max_k: int) -> in
     Examples:
         >>> convert_temp_percent_to_kelvin(0, 2700, 6500)
         2700
-        >>> convert_temp_percent_to_kelvin(47.4, 2700, 6500)  # 4501.2K
+        >>> convert_temp_percent_to_kelvin(47.4, 2700, 6500)  # 4501.2K rounds to 4501K
         4501
         >>> convert_temp_percent_to_kelvin(100, 2700, 6500)
         6500
