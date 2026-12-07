@@ -343,7 +343,6 @@ create_site_config() {
 # and secure client authentication via ATECCx08 hardware key
 
 server {
-    # Only the client on this controller uses the proxy
     listen 127.0.0.1:8042;
     server_name localhost;
     access_log /var/log/nginx/${PACKET_NAME}_access.log;
