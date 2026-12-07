@@ -1,3 +1,9 @@
+wb-mqtt-alice (0.14.5) stable; urgency=medium
+
+  * Proxy: close port 8042 to the local network
+
+ -- Valerii Trofimov <valeriy.trofimov@wirenboard.com>  Mon, 07 Dec 2026 11:34:00 +0300
+
 wb-mqtt-alice (0.14.4) stable; urgency=medium
 
   * Client: fix Yandex realistic sunrise and sunset stopping after the first step
