@@ -343,7 +343,7 @@ create_site_config() {
 # and secure client authentication via ATECCx08 hardware key
 
 server {
-    listen 8042;
+    listen 127.0.0.1:8042;
     server_name localhost;
     access_log /var/log/nginx/${PACKET_NAME}_access.log;
     error_log /var/log/nginx/${PACKET_NAME}_error.log debug;
