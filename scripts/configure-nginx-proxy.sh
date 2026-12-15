@@ -6,12 +6,12 @@ PACKET_NAME='wb-mqtt-alice'
 SITE_NAME="${PACKET_NAME}-proxy"
 SITE_CONFIG="/etc/nginx/sites-available/${SITE_NAME}"
 ENABLED_SITE="/etc/nginx/sites-enabled/${SITE_NAME}"
-BOARD_REVISION_PATH='/proc/device-tree/wirenboard/board-revision'
 
 ORIGINAL_CERT='/etc/ssl/certs/device_bundle.crt.pem'
 TARGET_CERT="/var/lib/${PACKET_NAME}/device_bundle.crt.pem"
 CERT_LOCK="/run/${PACKET_NAME}-cert.lock"
 CERT_LOCK_TIMEOUT_S=10
+I2C_RULE_FILE="/run/udev/rules.d/99-${PACKET_NAME}-i2c.rules"
 
 NGINX_CONF='/etc/nginx/nginx.conf'
 ENGINE_LINE='ssl_engine ateccx08;'
@@ -173,51 +173,35 @@ add_ssl_engine_to_nginx() {
 # cryptographic chip
 #
 # Parameters:
-#   None
+#   $1 - I2C bus number of the chip
 #
 # Returns:
 #   0 - Success (permissions configured correctly)
 #   1 - Failure (critical error during configuration)
 setup_i2c_permissions() {
     log_debug "Setting up I2C access permissions..."
+    local i2c_bus_number="$1"
 
-    # Create group if it doesn't exist
-    local is_group_exists=$(getent group hardware-crypto > /dev/null 2>&1 && echo 'true' || echo 'false')
-    if [ "${is_group_exists}" = 'false' ]; then
-        groupadd hardware-crypto
-        CHANGES_MADE='true'
-        log_info "Created group hardware-crypto"
-    fi
-
-    # Set permissions on I2C devices
-    local first_i2c_device=$(ls /dev/i2c-* 2>/dev/null | head -1)
-    if [ -z "${first_i2c_device}" ]; then
-        log_error "No I2C devices found"
+    # Set permissions on the I2C device of the chip
+    local i2c_device="/dev/i2c-${i2c_bus_number}"
+    if [ ! -e "${i2c_device}" ]; then
+        log_error "I2C device not found: ${i2c_device}"
         return 1
     fi
-    local current_group=$(stat -c %G "${first_i2c_device}" 2>/dev/null || echo "")
-    if [ "${current_group}" != "hardware-crypto" ]; then
-        chgrp hardware-crypto /dev/i2c-*
+    # Keep the group in a udev rule. Each udevadm trigger sets the groups from the rules again
+    local i2c_rule="SUBSYSTEM==\"i2c-dev\", KERNEL==\"i2c-${i2c_bus_number}\", GROUP=\"www-data\", MODE=\"0660\""
+    local current_group=$(stat -c %G "${i2c_device}" 2>/dev/null || echo "")
+    if [ "$(cat "${I2C_RULE_FILE}" 2>/dev/null)" != "${i2c_rule}" ] || [ "${current_group}" != "www-data" ]; then
+        mkdir -p "$(dirname "${I2C_RULE_FILE}")"
+        echo "${i2c_rule}" > "${I2C_RULE_FILE}"
+        udevadm control --reload-rules
+        # The other I2C buses get their default group again
+        udevadm trigger --action=change --subsystem-match=i2c-dev --settle
         CHANGES_MADE='true'
         log_info "Set permissions on I2C devices"
     else
         log_debug "I2C devices already have correct group"
     fi
-
-    # Add www-data to group
-    local is_user_in_group=$(groups www-data 2>/dev/null | grep -q hardware-crypto && echo 'true' || echo 'false')
-    if [ "${is_user_in_group}" = 'false' ]; then
-        usermod -a -G hardware-crypto www-data
-        log_info "Added user www-data to hardware-crypto group"
-        log_warn "nginx restart required for user group changes to take effect"
-        CHANGES_MADE='true'
-    else
-        log_debug "User www-data is already in hardware-crypto group"
-    fi
-
-    # Determine I2C bus number based on controller version
-    local i2c_bus_number=$(get_i2c_bus_number)
-    log_debug "Using I2C bus number: ${i2c_bus_number}"
 
     # Verify access www-data to I2C
     if sudo -u www-data i2cdetect -y ${i2c_bus_number} &>/dev/null; then
@@ -263,39 +247,16 @@ get_server_address_from_conf() {
     echo "${server_addr}"
 }
 
-# Read controller hardware revision from Device Tree
-# Returns board revision in format "X.Y" (e.g., "7.4")
-get_board_revision() {
-    if [ ! -f "${BOARD_REVISION_PATH}" ]; then
-        log_error "Board revision file not found: ${BOARD_REVISION_PATH}"
-        exit 1
-    fi
-    
-    # Read file content, remove null bytes, extract first two version parts
-    local board_revision=$(cat "${BOARD_REVISION_PATH}" | tr -d '\0' | cut -d'.' -f1,2)
-    
-    if [ -z "${board_revision}" ]; then
-        log_error "Cannot read board revision from ${BOARD_REVISION_PATH}"
-        exit 1
-    fi
-    echo "${board_revision}"
-}
-
-# Determine the appropriate ATECCx08 key ID based on controller version
+# Find the ATECCx08 key ID from the I2C bus of the chip
 # Parameters:
-#   $1 - controller version in format "X.Y" (e.g., "7.4")
+#   $1 - I2C bus number of the chip
 # Returns:
 #   ATECCx08 key ID string
 get_key_id() {
-    local controller_version="$1"
-    local major_version=$(echo "${controller_version}" | cut -d'.' -f1)
-    local minor_version=$(echo "${controller_version}" | cut -d'.' -f2)
-    
-    # Check if version >= 7.0
-    if [ "${major_version}" -gt 7 ] || ([ "${major_version}" -eq 7 ] && [ "${minor_version}" -ge 0 ]); then
-        echo "ATECCx08:00:02:C0:00"
-    else
+    if [ "$1" = "4" ]; then
         echo "ATECCx08:00:04:C0:00"
+    else
+        echo "ATECCx08:00:02:C0:00"
     fi
 }
 
@@ -304,7 +265,7 @@ get_key_id() {
 # using ATECCx08 hardware security module.
 #
 # Parameters:
-#   None
+#   $1 - I2C bus number of the chip
 #
 # Returns:
 #   0 - Success
@@ -312,8 +273,7 @@ get_key_id() {
 create_site_config() {
     log_debug "Creating site configuration..."
 
-    local controller_version=$(get_board_revision)
-    local key_id=$(get_key_id "${controller_version}")
+    local key_id=$(get_key_id "$1")
 
     local server_address=$(get_server_address_from_conf)
     log_info "Server address resolved: ${server_address}"
@@ -566,8 +526,11 @@ main() {
         exit 1
     fi
 
-    setup_i2c_permissions
-    create_site_config
+    # The udev rule and the key ID for nginx use the same I2C bus
+    local i2c_bus_number=$(get_i2c_bus_number)
+    log_debug "Using I2C bus number: ${i2c_bus_number}"
+    setup_i2c_permissions "${i2c_bus_number}"
+    create_site_config "${i2c_bus_number}"
     enable_site
     disable_site_on_key_mismatch
 
