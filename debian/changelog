@@ -1,3 +1,10 @@
+wb-mqtt-alice (0.14.6) stable; urgency=medium
+
+  * Proxy: keep access to the crypto chip after wb-configs or i2c-tools updates
+  * Remove the group hardware-crypto
+
+ -- Valerii Trofimov <valeriy.trofimov@wirenboard.com>  Tue, 15 Dec 2026 18:52:00 +0300
+
 wb-mqtt-alice (0.14.5) stable; urgency=medium
 
   * Proxy: close port 8042 to the local network
