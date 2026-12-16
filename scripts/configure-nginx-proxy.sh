@@ -188,9 +188,9 @@ setup_i2c_permissions() {
         log_error "I2C device not found: ${i2c_device}"
         return 1
     fi
-    # Keep the owner in a udev rule. Each udevadm trigger sets the owners from the rules again.
-    # The bus keeps the group i2c, so the members of this group keep their access.
-    local i2c_rule="SUBSYSTEM==\"i2c-dev\", KERNEL==\"i2c-${i2c_bus_number}\", OWNER=\"www-data\", MODE=\"0660\""
+    # Keep the owner in a udev rule, then udev sets it on each add and change event of the bus
+    # The bus keeps the group i2c and its mode, and the members of this group keep their access
+    local i2c_rule="SUBSYSTEM==\"i2c-dev\", KERNEL==\"i2c-${i2c_bus_number}\", OWNER=\"www-data\""
     local current_owner=$(stat -c %U "${i2c_device}" 2>/dev/null || echo "")
     if [ "$(cat "${I2C_RULE_FILE}" 2>/dev/null)" != "${i2c_rule}" ] || [ "${current_owner}" != "www-data" ]; then
         mkdir -p "$(dirname "${I2C_RULE_FILE}")"
