@@ -188,19 +188,20 @@ setup_i2c_permissions() {
         log_error "I2C device not found: ${i2c_device}"
         return 1
     fi
-    # Keep the group in a udev rule. Each udevadm trigger sets the groups from the rules again
-    local i2c_rule="SUBSYSTEM==\"i2c-dev\", KERNEL==\"i2c-${i2c_bus_number}\", GROUP=\"www-data\", MODE=\"0660\""
-    local current_group=$(stat -c %G "${i2c_device}" 2>/dev/null || echo "")
-    if [ "$(cat "${I2C_RULE_FILE}" 2>/dev/null)" != "${i2c_rule}" ] || [ "${current_group}" != "www-data" ]; then
+    # Keep the owner in a udev rule. Each udevadm trigger sets the owners from the rules again.
+    # The bus keeps the group i2c, so the members of this group keep their access.
+    local i2c_rule="SUBSYSTEM==\"i2c-dev\", KERNEL==\"i2c-${i2c_bus_number}\", OWNER=\"www-data\", MODE=\"0660\""
+    local current_owner=$(stat -c %U "${i2c_device}" 2>/dev/null || echo "")
+    if [ "$(cat "${I2C_RULE_FILE}" 2>/dev/null)" != "${i2c_rule}" ] || [ "${current_owner}" != "www-data" ]; then
         mkdir -p "$(dirname "${I2C_RULE_FILE}")"
         echo "${i2c_rule}" > "${I2C_RULE_FILE}"
         udevadm control --reload-rules
-        # The other I2C buses get their default group again
+        # All I2C buses get their default group again
         udevadm trigger --action=change --subsystem-match=i2c-dev --settle
         CHANGES_MADE='true'
         log_info "Set permissions on I2C devices"
     else
-        log_debug "I2C devices already have correct group"
+        log_debug "I2C device already has correct owner"
     fi
 
     # Verify access www-data to I2C
