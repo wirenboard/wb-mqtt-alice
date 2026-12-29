@@ -26,9 +26,11 @@ case "$1" in
             mv -T "/mnt/data$CONFFILE_DEVICES.new" "/mnt/data$CONFFILE_DEVICES"
             ln -sfT "/mnt/data$CONFFILE_DEVICES" "$CONFFILE_DEVICES"
         fi
-        # Versions before 0.14.6 gave the group hardware-crypto to all I2C buses
+        # TODO(Valerii 2027-12-28): remove this migration
+        # Versions before 0.14.6 gave the group hardware-crypto to all I2C buses, udev sets the default group again
         if dpkg --compare-versions "$2" lt-nl 0.14.6 && getent group hardware-crypto > /dev/null; then
             groupdel hardware-crypto || true
+            udevadm trigger --action=change --subsystem-match=i2c-dev || true
         fi
         ;;
     abort-upgrade|abort-remove|abort-deconfigure)

@@ -14,6 +14,7 @@ CERT_LOCK_TIMEOUT_S=10
 I2C_RULE_FILE="/run/udev/rules.d/99-${PACKET_NAME}-i2c.rules"
 
 NGINX_CONF='/etc/nginx/nginx.conf'
+NGINX_USER='www-data'
 ENGINE_LINE='ssl_engine ateccx08;'
 CONFIG_FILE='/usr/share/wb-mqtt-alice/wb-mqtt-alice-server.conf'
 CLIENT_CONFIG_FILE='/etc/wb-mqtt-alice-client.conf'
@@ -168,8 +169,18 @@ add_ssl_engine_to_nginx() {
     return 0
 }
 
-# Setup I2C device permissions for www-data user to allow
-# the nginx worker process (www-data) to communicate with the ATECCx08
+# Write the udev rule and apply it to the I2C bus of the chip
+apply_i2c_udev_rule() {
+    local rule="$1"
+    local device="$2"
+    mkdir -p "$(dirname "${I2C_RULE_FILE}")"
+    echo "${rule}" > "${I2C_RULE_FILE}"
+    udevadm control --reload-rules
+    udevadm trigger --action=change --name-match="${device}" --settle
+}
+
+# Setup I2C device permissions for the nginx user to allow
+# the nginx worker process to communicate with the ATECCx08
 # cryptographic chip
 #
 # Parameters:
@@ -190,43 +201,40 @@ setup_i2c_permissions() {
     fi
     # Keep the owner in a udev rule, then udev sets it on each add and change event of the bus
     # The bus keeps the group i2c and its mode, and the members of this group keep their access
-    local i2c_rule="SUBSYSTEM==\"i2c-dev\", KERNEL==\"i2c-${i2c_bus_number}\", OWNER=\"www-data\""
+    local i2c_rule="SUBSYSTEM==\"i2c-dev\", KERNEL==\"i2c-${i2c_bus_number}\", OWNER=\"${NGINX_USER}\""
     local current_owner=$(stat -c %U "${i2c_device}" 2>/dev/null || echo "")
-    if [ "$(cat "${I2C_RULE_FILE}" 2>/dev/null)" != "${i2c_rule}" ] || [ "${current_owner}" != "www-data" ]; then
-        mkdir -p "$(dirname "${I2C_RULE_FILE}")"
-        echo "${i2c_rule}" > "${I2C_RULE_FILE}"
-        udevadm control --reload-rules
-        # All I2C buses get their default group again
-        udevadm trigger --action=change --subsystem-match=i2c-dev --settle
+    if [ "$(cat "${I2C_RULE_FILE}" 2>/dev/null)" != "${i2c_rule}" ] || [ "${current_owner}" != "${NGINX_USER}" ]; then
+        apply_i2c_udev_rule "${i2c_rule}" "${i2c_device}"
         CHANGES_MADE='true'
-        log_info "Set permissions on I2C devices"
+        log_info "Set permissions on ${i2c_device}"
     else
         log_debug "I2C device already has correct owner"
     fi
 
-    # Verify access www-data to I2C
-    if sudo -u www-data i2cdetect -y ${i2c_bus_number} &>/dev/null; then
-        log_debug "I2C access for www-data verified successfully"
+    # Verify access of the nginx user to I2C
+    if sudo -u "${NGINX_USER}" i2cdetect -y ${i2c_bus_number} &>/dev/null; then
+        log_debug "I2C access for ${NGINX_USER} verified successfully"
         return 0
     else
-        log_warn "Failed to verify I2C access for www-data"
+        log_warn "Failed to verify I2C access for ${NGINX_USER}"
         return 1
     fi
 }
 
-# Determine the appropriate I2C bus number based on controller version
+# Determine the I2C bus number of the chip from the controller model
 # Returns:
-#   I2C bus number (2 or 4)
+#   I2C bus number (2 or 4), or status 1 if the controller model is unknown
 get_i2c_bus_number() {
-    # use ATECC path according to device version
     . /usr/lib/wb-utils/wb_env.sh
     wb_source of
     
-    # Check if version < 7.0
     if of_machine_match "contactless,imx6ul-wirenboard60"; then
-      echo "4"
+        echo "4"
+    elif of_machine_match "wirenboard,wirenboard-7xx" || of_machine_match "wirenboard,wirenboard-8xx"; then
+        echo "2"
     else
-      echo "2"
+        log_error "Cannot detect the controller model"
+        return 1
     fi
 }
 
@@ -248,19 +256,6 @@ get_server_address_from_conf() {
     echo "${server_addr}"
 }
 
-# Find the ATECCx08 key ID from the I2C bus of the chip
-# Parameters:
-#   $1 - I2C bus number of the chip
-# Returns:
-#   ATECCx08 key ID string
-get_key_id() {
-    if [ "$1" = "4" ]; then
-        echo "ATECCx08:00:04:C0:00"
-    else
-        echo "ATECCx08:00:02:C0:00"
-    fi
-}
-
 # Create nginx site configuration block for proxying requests
 # to the remote server with client certificate authentication
 # using ATECCx08 hardware security module.
@@ -273,8 +268,9 @@ get_key_id() {
 #   1 - Error occurred
 create_site_config() {
     log_debug "Creating site configuration..."
+    local i2c_bus_number="$1"
 
-    local key_id=$(get_key_id "$1")
+    local key_id="ATECCx08:00:0${i2c_bus_number}:C0:00"
 
     local server_address=$(get_server_address_from_conf)
     log_info "Server address resolved: ${server_address}"
@@ -528,7 +524,9 @@ main() {
     fi
 
     # The udev rule and the key ID for nginx use the same I2C bus
-    local i2c_bus_number=$(get_i2c_bus_number)
+    # "local" with an assignment hides the error status from "set -e"
+    local i2c_bus_number
+    i2c_bus_number=$(get_i2c_bus_number)
     log_debug "Using I2C bus number: ${i2c_bus_number}"
     setup_i2c_permissions "${i2c_bus_number}"
     create_site_config "${i2c_bus_number}"
