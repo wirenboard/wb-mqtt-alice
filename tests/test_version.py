@@ -5,9 +5,9 @@ import pytest
 from wb.mqtt_alice.cli import main as cli_main
 from wb.mqtt_alice.common.version import get_version
 
-# WB Debian packaging expects exactly MAJOR.MINOR.PATCH. Neither dpkg nor PEP 440 enforces it,
-# both accept 1.0 and 1.2.3.4, so this test is the only thing that does.
-RELEASE_VERSION_PATTERN = re.compile(r"\d+\.\d+\.\d+")
+# WB Debian packaging expects exactly MAJOR.MINOR.PATCH, a backport adds +wbN. Neither dpkg nor
+# PEP 440 enforces it, both accept 1.0 and 1.2.3.4, so this test is the only thing that does.
+RELEASE_VERSION_PATTERN = re.compile(r"\d+\.\d+\.\d+(\+wb\d+)?")
 
 
 def _is_release_version(package_version: str) -> bool:
